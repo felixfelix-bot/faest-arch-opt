@@ -336,13 +336,45 @@ void compute_r_tilde(const block_secpar<P::secpar_v>* __restrict__ vq,
 
 template <typename P> constexpr auto PADDED_N_MULT = ((P::CONSTS::CRT_NUM_MULT + 15) / 16) * 16;
 
+// The offset between the two labels of each gate: u on the label rows.
+template <typename P>
+    requires(P::use_crt_vole_masks)
+block_secpar<P::secpar_v> crt_label_offset(const vole_block* __restrict__ u)
+{
+    return block_secpar<P::secpar_v>::load(reinterpret_cast<const uint8_t*>(u) +
+                                           P::CONSTS::CRT_LABEL_ROW_OFFSET / 8);
+}
+
+// The labels G * V or G * Q of the gates, from the label rows of the unlifted VOLE columns.
+template <typename P>
+    requires(P::use_crt_vole_masks)
+void crt_labels(block_secpar<P::secpar_v>* __restrict__ labels,
+                const vole_block* __restrict__ vq_columns)
+{
+    using CP = P::CONSTS;
+    if constexpr (CP::CRT_LABEL_ROW_OFFSET == 0)
+        G_lift_a<P>(labels, vq_columns, CP::VOLE_COL_BLOCKS);
+    else
+    {
+        // Gather the label rows of each column.
+        constexpr size_t STRIDE = (P::secpar_bytes + sizeof(vole_block) - 1) / sizeof(vole_block);
+        std::array<vole_block, P::delta_bits_v * STRIDE> label_columns;
+        for (size_t i = 0; i < P::delta_bits_v; ++i)
+            memcpy(&label_columns[i * STRIDE],
+                   reinterpret_cast<const uint8_t*>(vq_columns + i * CP::VOLE_COL_BLOCKS) +
+                       CP::CRT_LABEL_ROW_OFFSET / 8,
+                   P::secpar_bytes);
+        G_lift_a<P>(labels, label_columns.data(), STRIDE);
+    }
+}
+
 template <typename P, bool VERIFIER>
     requires(P::use_crt_vole_masks)
 void lift_and_hash_vq(
     block128 iv, const vole_block* __restrict__ vq_columns,
     std::conditional_t<VERIFIER, std::monostate, const vole_block* __restrict__> u,
-    std::span<uint16_t, P::CONSTS::CRT_NUM_MULT> hashes_0,
-    std::conditional_t<VERIFIER, std::monostate, std::span<uint16_t, P::CONSTS::CRT_NUM_MULT>>
+    std::span<uint32_t, P::CONSTS::CRT_NUM_MULT> hashes_0,
+    std::conditional_t<VERIFIER, std::monostate, std::span<uint32_t, P::CONSTS::CRT_NUM_MULT>>
         hashes_1)
 {
     using CP = P::CONSTS;
@@ -351,8 +383,8 @@ void lift_and_hash_vq(
     constexpr auto N_MULT = CP::CRT_NUM_MULT;
     static_assert(N_MULT != 0);
     static_assert(N_MASK != 0);
-    static_assert(N_MASK <= 16, "We assume that a hash fits into 16 bits.");
-    // NB: The hash outputs 16 bits instead of N_MASK. The extra bits could be masked, but they will
+    static_assert(N_MASK <= 32, "We assume that a hash fits into 32 bits.");
+    // NB: The hash outputs 32 bits instead of N_MASK. The extra bits could be masked, but they will
     // be ignored anyway.
 
     if constexpr (!VERIFIER)
@@ -361,12 +393,12 @@ void lift_and_hash_vq(
     [[maybe_unused]] block_secpar<S> u_prefix;
     std::array<block_secpar<S>, 4> L1;
     if constexpr (!VERIFIER)
-        u_prefix = block_secpar<S>::load(u);
+        u_prefix = crt_label_offset<P>(u);
 
     std::array<block_secpar<S>, N_MULT> L0;
 
-    // multiply v or q prefix with G
-    G_lift_a<P>(L0.data(), vq_columns, CP::VOLE_COL_BLOCKS);
+    // multiply the label rows of v or q with G
+    crt_labels<P>(L0.data(), vq_columns);
 
     // hash the resulting matrix column-wise
     hash_state_x4 hasher, hasher_copy;
@@ -434,8 +466,8 @@ void lift_and_hash_vq(
 template <typename P>
     requires(P::use_crt_vole_masks)
 void compute_v_gate(const block_secpar<P::secpar_v>* __restrict__ u_mask,
-                    std::span<uint16_t, P::CONSTS::CRT_NUM_MULT> hashes_0,
-                    std::span<uint16_t, PADDED_N_MULT<P>> hashes_1,
+                    std::span<uint32_t, P::CONSTS::CRT_NUM_MULT> hashes_0,
+                    std::span<uint32_t, PADDED_N_MULT<P>> hashes_1,
                     block_secpar<P::secpar_v>* __restrict__ v_mask, uint8_t* __restrict__ c_mult)
 {
     using CP = P::CONSTS;
@@ -449,11 +481,11 @@ void compute_v_gate(const block_secpar<P::secpar_v>* __restrict__ u_mask,
     constexpr auto PADDED_N_MULT_BYTES = (PADDED_N_MULT + 7) / 8;
 
     // lift v_tilde with W_GATE
-    std::array<uint16_t, P::secpar_bits> lifted_v_tilde{};
+    std::array<uint32_t, P::secpar_bits> lifted_v_tilde{};
     gate_lift<P>(lifted_v_tilde.data(), hashes_0.data());
     // transpose
-    std::array<block_secpar<S>, 16> transposed_lifted_v_tilde;
-    transpose_16Nx16(reinterpret_cast<uint8_t*>(transposed_lifted_v_tilde.data()),
+    std::array<block_secpar<S>, 32> transposed_lifted_v_tilde;
+    transpose_16Nx32(reinterpret_cast<uint8_t*>(transposed_lifted_v_tilde.data()),
                      reinterpret_cast<const uint8_t*>(lifted_v_tilde.data()), P::secpar_bits / 16);
     // xor into v_mask
     for (size_t m = 0; m < N_MASK; ++m)
@@ -462,9 +494,9 @@ void compute_v_gate(const block_secpar<P::secpar_v>* __restrict__ u_mask,
     // for c_mult:
     for (size_t e = 0; e < N_MULT; ++e)
         hashes_1[e] ^= hashes_0[e];
-    std::array<uint8_t, 2 * PADDED_N_MULT> transposed_xored_hs{};
+    std::array<uint8_t, 4 * PADDED_N_MULT> transposed_xored_hs{};
     // transpose
-    transpose_16Nx16(transposed_xored_hs.data(), reinterpret_cast<const uint8_t*>(hashes_1.data()),
+    transpose_16Nx32(transposed_xored_hs.data(), reinterpret_cast<const uint8_t*>(hashes_1.data()),
                      PADDED_N_MULT / 16);
 
     // - apply F to u_mask and xor into the above
@@ -480,8 +512,8 @@ template <typename P>
     requires(P::use_crt_vole_masks)
 void compute_v_mask_and_c_mult(const block_secpar<P::secpar_v>* __restrict__ v,
                                const block_secpar<P::secpar_v>* __restrict__ u_mask,
-                               std::span<uint16_t, P::CONSTS::CRT_NUM_MULT> hashes_0,
-                               std::span<uint16_t, PADDED_N_MULT<P>> hashes_1,
+                               std::span<uint32_t, P::CONSTS::CRT_NUM_MULT> hashes_0,
+                               std::span<uint32_t, PADDED_N_MULT<P>> hashes_1,
                                block_secpar<P::secpar_v>* __restrict__ v_mask,
                                uint8_t* __restrict__ c_mult)
 {
@@ -499,7 +531,7 @@ void compute_v_mask_and_c_mult(const block_secpar<P::secpar_v>* __restrict__ v,
 
 template <typename P>
     requires(P::use_crt_vole_masks)
-void compute_q_gate(std::span<uint16_t, PADDED_N_MULT<P>> hashes, block_secpar<P::secpar_v> delta,
+void compute_q_gate(std::span<uint32_t, PADDED_N_MULT<P>> hashes, block_secpar<P::secpar_v> delta,
                     const uint8_t* __restrict__ c_mult, block_secpar<P::secpar_v>* q_mask)
 {
     using CP = P::CONSTS;
@@ -515,8 +547,8 @@ void compute_q_gate(std::span<uint16_t, PADDED_N_MULT<P>> hashes, block_secpar<P
     G_lift_row_xor<P>(gamma.data(), delta);
 
     // transpose
-    std::array<uint8_t, 2 * PADDED_N_MULT> transposed_hs;
-    transpose_16Nx16(reinterpret_cast<uint8_t*>(transposed_hs.data()),
+    std::array<uint8_t, 4 * PADDED_N_MULT> transposed_hs;
+    transpose_16Nx32(reinterpret_cast<uint8_t*>(transposed_hs.data()),
                      reinterpret_cast<const uint8_t*>(hashes.data()), PADDED_N_MULT / 16);
     for (size_t m = 0; m < N_MASK; ++m)
         for (size_t i = 0; i < N_MULT_BYTES; ++i)
@@ -529,7 +561,7 @@ void compute_q_gate(std::span<uint16_t, PADDED_N_MULT<P>> hashes, block_secpar<P
 
 template <typename P>
     requires(P::use_crt_vole_masks)
-void compute_q_mask(std::span<uint16_t, PADDED_N_MULT<P>> hashes, block_secpar<P::secpar_v> delta,
+void compute_q_mask(std::span<uint32_t, PADDED_N_MULT<P>> hashes, block_secpar<P::secpar_v> delta,
                     const block_secpar<P::secpar_v>* __restrict__ q,
                     const uint8_t* __restrict__ c_mult,
                     block_secpar<P::secpar_v>* __restrict__ q_mask)
@@ -593,8 +625,8 @@ void crt_vole_commit(block_secpar<P::secpar_v> seed, block128 iv,
                                 data.u().data(), data.v_columns().data(), commitment.data(),
                                 check.data(), u_extra.data());
 
-    std::array<uint16_t, N_MULT> hashes_0;
-    std::array<uint16_t, PADDED_N_MULT> hashes_1{};
+    std::array<uint32_t, N_MULT> hashes_0;
+    std::array<uint32_t, PADDED_N_MULT> hashes_1{};
     detail::lift_and_hash_vq<P, false>(iv, data.v_columns().data(), data.u().data(), hashes_0,
                                        std::span(hashes_1).template subspan<0, N_MULT>());
 
@@ -634,7 +666,7 @@ bool crt_vole_reconstruct(
     if (!success)
         return false;
 
-    std::array<uint16_t, PADDED_N_MULT> hashes{};
+    std::array<uint32_t, PADDED_N_MULT> hashes{};
     detail::lift_and_hash_vq<P, true>(iv, data.q_columns().data(), std::monostate{},
                                       std::span(hashes).template subspan<0, N_MULT>(),
                                       std::monostate{});

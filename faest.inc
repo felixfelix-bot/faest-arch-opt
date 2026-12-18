@@ -361,7 +361,7 @@ bool faest_verify(const uint8_t* signature_p, const uint8_t* msg, size_t msg_len
         // Apply correction
         const auto d = signature.correction();
         const auto q = vole_com_data.q();
-        for (size_t i = 0; i < CP::VOLE_CORRECTION_ROWS; ++i)
+        for (size_t i = 0; i < OC::WITNESS_BITS; ++i)
         {
             if ((d[i / 8] >> (i % 8)) & 1)
                 q[i] = q[i] ^ delta;

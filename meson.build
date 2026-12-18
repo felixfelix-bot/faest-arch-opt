@@ -14,10 +14,10 @@ project('faest', ['c', 'cpp'],
 cpu_family = host_machine.cpu_family()
 if cpu_family == 'aarch64'
   arch = 'aarch64'
-  add_global_arguments('-march=armv8.2-a+crypto', '-mtune=native', language : ['c', 'cpp'])
+  add_project_arguments('-march=armv8.2-a+crypto', '-mtune=native', language : ['c', 'cpp'])
 elif cpu_family == 'x86_64'
   arch = 'avx2'
-  add_global_arguments('-march=native', '-mtune=native', language : ['c', 'cpp'])
+  add_project_arguments('-march=native', '-mtune=native', language : ['c', 'cpp'])
 else
   error('Unsupported CPU family: ' + cpu_family)
 endif
@@ -129,7 +129,10 @@ print_parameters = executable('print_parameters',
   include_directories : faest_include_dirs,
 )
 
-subdir('test')
+# Only build the (slow to compile) tests and benchmarks when built standalone.
+if not meson.is_subproject()
+  subdir('test')
+endif
 
 
 pymod = import('python')

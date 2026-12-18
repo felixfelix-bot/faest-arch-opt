@@ -532,25 +532,25 @@ void lift_columns_secpar_prefix(
 }
 
 template <size_t ROWS, size_t COLUMNS, size_t LOOKUP_BITS>
-void lift_columns_16bit(uint16_t* out, const uint16_t* in,
+void lift_columns_32bit(uint32_t* out, const uint32_t* in,
                         const lift_columns_index_table_t<ROWS, COLUMNS, LOOKUP_BITS>& index_table)
 {
     // Parameters deciding the size of the lookup table:
     // - 2^LOOKUP_BITS x BLOCKS_PER_ITERATION
-    std::array<uint16_t, 1 << LOOKUP_BITS> table;
+    std::array<uint32_t, 1 << LOOKUP_BITS> table;
 
     using lt_builder = gray_lookup_table_builder<LOOKUP_BITS>;
     constexpr auto lt_setup = lt_builder::setup();
     constexpr auto SPLIT = even_split(ROWS, LOOKUP_BITS);
 
     // Clear output to work on
-    memset(out, 0x00, COLUMNS * sizeof(uint16_t));
+    memset(out, 0x00, COLUMNS * sizeof(uint32_t));
 
     if constexpr (SPLIT.N_MAX > 0)
     {
         for (size_t i = 0; i < SPLIT.N_MAX; ++i)
         {
-            lt_builder::template build_lookup_table<uint16_t, uint16_t, SPLIT.K_MAX>(
+            lt_builder::template build_lookup_table<uint32_t, uint32_t, SPLIT.K_MAX>(
                 table, &in[i * SPLIT.K_MAX], 1, lt_setup);
             for (size_t j = 0; j < COLUMNS; ++j)
             {
@@ -565,7 +565,7 @@ void lift_columns_16bit(uint16_t* out, const uint16_t* in,
         constexpr auto OFFSET = SPLIT.N_MAX * SPLIT.K_MAX;
         for (size_t i = 0; i < SPLIT.N_MIN; ++i)
         {
-            lt_builder::template build_lookup_table<uint16_t, uint16_t, SPLIT.K_MIN>(
+            lt_builder::template build_lookup_table<uint32_t, uint32_t, SPLIT.K_MIN>(
                 table, &in[OFFSET + i * SPLIT.K_MIN], 1, lt_setup);
             for (size_t j = 0; j < COLUMNS; ++j)
             {
@@ -597,10 +597,10 @@ template <typename P> ALWAYS_INLINE void crt_lift_q(vole_block* in_out, size_t s
         in_out, stride, rows, C::W_CRT_LIFT_COLUMNS_INDEX_TAB);
 }
 
-template <typename P> ALWAYS_INLINE void gate_lift(uint16_t* out, const uint16_t* in)
+template <typename P> ALWAYS_INLINE void gate_lift(uint32_t* out, const uint32_t* in)
 {
     using C = CRT_CONSTANTS<P::secpar_v, P::tau_v, P::delta_bits_v>;
-    lift_columns_16bit<P::CONSTS::CRT_NUM_MULT, P::secpar_bits, C::W_GATE_LIFT_COLUMNS_LOOKUP_BITS>(
+    lift_columns_32bit<P::CONSTS::CRT_NUM_MULT, P::secpar_bits, C::W_GATE_LIFT_COLUMNS_LOOKUP_BITS>(
         out, in, C::W_GATE_LIFT_COLUMNS_INDEX_TAB);
 }
 

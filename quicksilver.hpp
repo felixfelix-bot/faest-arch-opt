@@ -793,7 +793,7 @@ inline quicksilver_gfsecpar<QS, deg_a + deg_b>
 operator*(const quicksilver_gfsecpar<QS, deg_a>& a, const quicksilver_gfsecpar<QS, deg_b>& b)
 {
     quicksilver_gfsecpar<QS, deg_a + deg_b> out(0, a);
-    out.mac = (a.mac * b.mac).template reduce_to<QS::secpar_bits>();
+    out.mac = mul_reduce<QS::secpar_bits>(a.mac, b.mac);
     if constexpr (QS::is_verifier)
     {
         FAEST_ASSERT(a.delta_powers == b.delta_powers);
@@ -809,7 +809,7 @@ operator*(const quicksilver_gfsecpar<QS, deg_a>& a, const quicksilver_gf2<QS, de
     if constexpr (!QS::is_verifier)
     {
         quicksilver_gfsecpar<QS, deg_a + deg_b> out(0, a);
-        out.mac = (a.mac * b.mac).template reduce_to<QS::secpar_bits>();
+        out.mac = mul_reduce<QS::secpar_bits>(a.mac, b.mac);
         out.mac += (a.mac * b.value()).template shift_left<deg_b>();
         return out;
     }
@@ -824,7 +824,7 @@ operator*(const quicksilver_gf2<QS, deg_a>& a, const quicksilver_gf2<QS, deg_b>&
     quicksilver_gf2<QS, deg_a + deg_b> out(0, a);
     if constexpr (!QS::is_verifier)
     {
-        out.mac = (a.mac * b.mac).template reduce_to<QS::secpar_bits>();
+        out.mac = mul_reduce<QS::secpar_bits>(a.mac, b.mac);
         out.mac += (a.mac * b.value()).template shift_left<deg_b>() +
                    (b.mac * a.value()).template shift_left<deg_a>();
         out.value() = a.value() * b.value();

@@ -154,6 +154,15 @@ template <secpar S, owf O> constexpr std::size_t compute_owf_num_constraints()
     return num_constraints;
 }
 
+// OC::REUSE_CRT_WITNESS, or false if unset.
+template <typename OC> constexpr bool owf_reuse_crt_witness()
+{
+    if constexpr (requires { OC::REUSE_CRT_WITNESS; })
+        return OC::REUSE_CRT_WITNESS;
+    else
+        return false;
+}
+
 } // namespace detail
 
 // Specialization: Constants for the AES-ECB one-way function
@@ -209,6 +218,9 @@ struct OWF_CONSTANTS<S, O>
             return 2;
     }();
 
+    // The witness starts with the uniform secret key (see CONSTANTS::REUSE_CRT_WITNESS).
+    constexpr static bool REUSE_CRT_WITNESS = true;
+
     using block_t = block128;
 
     constexpr static bool valid = true;
@@ -251,6 +263,9 @@ struct OWF_CONSTANTS<S, O>
         else
             return 2;
     }();
+
+    // The witness starts with a uniform random prefix, such as an AES key (see CONSTANTS::REUSE_CRT_WITNESS).
+    constexpr static bool REUSE_CRT_WITNESS = true;
 
     using block_t = block_secpar<S>;
 
@@ -387,11 +402,23 @@ template <typename P> struct CONSTANTS
     constexpr static std::size_t CRT_NUM_MULT_BYTES = (CRT_NUM_MULT + 7) / 8;
     constexpr static std::size_t CRT_CMULT_SIZE_BYTES = CRT_NUM_MASK * CRT_NUM_MULT_BYTES;
 
+    // The CRT VOLE masks are derived from secpar_bits "label rows". The spec reuses the first
+    // witness rows, which lets a verifier check a guess for those witness bits. So by default, we
+    // use separate corrected rows after the witness instead. Only OWFs whose witness starts with
+    // secpar_bits uniform secret bits should set REUSE_CRT_WITNESS.
+    constexpr static bool REUSE_CRT_WITNESS =
+        detail::owf_reuse_crt_witness<typename P::OWF_CONSTS>();
+    // - Number of separate label rows.
+    constexpr static std::size_t CRT_LABEL_ROWS =
+        P::use_crt_vole_masks && !REUSE_CRT_WITNESS ? P::secpar_bits : 0;
+    // - Index of the first label row.
+    constexpr static std::size_t CRT_LABEL_ROW_OFFSET = CRT_LABEL_ROWS ? QUICKSILVER_ROWS : 0;
+
     // - Total number of VOLEs needed, including for the QuickSilver masks and the VOLE check.
     constexpr static std::size_t VOLE_ROWS = []
     {
         if constexpr (P::use_crt_vole_masks)
-            return QUICKSILVER_ROWS + CRT_NUM_MASK * VEC_COM::MAX_USED_K;
+            return QUICKSILVER_ROWS + CRT_LABEL_ROWS + CRT_NUM_MASK * VEC_COM::MAX_USED_K;
         else
             return QUICKSILVER_ROWS + VOLE_CHECK::HASH_BYTES * 8;
     }();
@@ -401,11 +428,11 @@ template <typename P> struct CONSTANTS
     // - For version <= 2, we correct the small VOLEs to the same bit for all rows, and then compose
     //   secpar rows into a VOLE over F_2^secpar for each masking term.
     // - With the CRT method (for version >= 3), we will only correct VOLES corresponding to the
-    //   witness bits, but not the additional rows for the masking terms.
+    //   witness bits and separate label rows, but not the additional rows for the masking terms.
     constexpr static std::size_t VOLE_CORRECTION_ROWS = []
     {
         if constexpr (P::use_crt_vole_masks)
-            return QUICKSILVER_ROWS;
+            return QUICKSILVER_ROWS + CRT_LABEL_ROWS;
         else
             return VOLE_ROWS;
     }();
@@ -468,6 +495,10 @@ template <typename P> struct CONSTANTS
                   "VOLE_CORRECTION_ROWS needs to be divisible by 8.");
     static_assert(VOLE_CORRECTION_ROWS <= VOLE_ROWS,
                   "We cannot correct more VOLE rows than we have.");
+    static_assert(!P::use_crt_vole_masks ||
+                      CRT_LABEL_ROW_OFFSET + P::secpar_bits <= VOLE_CORRECTION_ROWS,
+                  "The CRT VOLE gate labels must be derived from corrected VOLE rows.");
+    static_assert(CRT_LABEL_ROW_OFFSET % 8 == 0, "The label rows must start at a byte boundary.");
     static_assert(VOLE_ROWS_PADDED % (128 * VOLE_BLOCK) == 0,
                   "VOLE_ROWS_PADDED should be padded to a muliple of `vole_block` size");
     static_assert(VOLE_ROWS_PADDED % TRANSPOSE_BITS_ROWS == 0,
