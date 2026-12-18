@@ -68,6 +68,11 @@ elif host_machine.cpu_family() == 'aarch64'
     keccak_asm_sources += 'lib/low/KeccakP-1600-times4/ARMv8A/KeccakP-1600-times4-x4-v8a-asm.s'
   endif
 else
+  # portable generic C backend. Xtensa needs -mlongcalls and
+  # -mtext-section-literals (the plain-64bits Keccak exceeds the call/jump and
+  # literal ranges), and -O2 rather than -O3 (at -O3 the assembler fails with
+  # "cannot find suitable trampoline").
+  add_project_arguments('-mlongcalls', '-mtext-section-literals', '-O2', language : 'c')
   keccak_include_dirs += keccak_generic_include_dirs
   keccak_sources += keccak_generic_sources
 endif
