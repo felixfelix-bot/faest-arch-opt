@@ -19,7 +19,10 @@ elif cpu_family == 'x86_64'
   arch = 'avx2'
   add_project_arguments('-march=native', '-mtune=native', language : ['c', 'cpp'])
 else
-  error('Unsupported CPU family: ' + cpu_family)
+  # portable scalar backend (Xtensa/ESP32-S3 and any other target)
+  arch = 'scalar'
+  add_project_arguments('-DFAEST_FORCE_SCALAR', '-mlongcalls', language : ['c', 'cpp'])
+  add_project_arguments('-DFAEST_RANDOM_ESP32', language : ['c'])
 endif
 
 # Flags from the old Makefile
